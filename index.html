@@ -201,9 +201,17 @@ function loadPhoto(src){
 let AC = null, muted = store.get('cg_mute', '0') === '1';
 function audio(){
   if (!AC){ try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){ AC = null; } }
-  if (AC && AC.state === 'suspended') AC.resume();
+  if (AC && AC.state !== 'running' && AC.state !== 'closed'){ try { const r = AC.resume(); if (r && r.catch) r.catch(() => {}); } catch(e){} }
   return AC;
 }
+/* iPhone/iPad : le son ne peut démarrer qu'après un geste de l'utilisateur.
+   Au premier toucher, on « réveille » le son avec un blanc d'un échantillon. */
+function unlockAudio(){
+  const a = audio(); if (!a) return;
+  try { const s = a.createBufferSource(); s.buffer = a.createBuffer(1, 1, 22050); s.connect(a.destination); s.start(0); } catch(e){}
+  if (a.state === 'running') ['pointerdown', 'touchend', 'click', 'keydown'].forEach(ev => window.removeEventListener(ev, unlockAudio, true));
+}
+['pointerdown', 'touchend', 'click', 'keydown'].forEach(ev => window.addEventListener(ev, unlockAudio, true));
 function tone(f1, f2, dur, type = 'square', vol = 0.06, delay = 0){
   if (muted) return; const a = audio(); if (!a) return;
   const t = a.currentTime + delay, o = a.createOscillator(), g = a.createGain();
@@ -220,11 +228,101 @@ function thud(){
   s.buffer = buf; s.connect(f).connect(g).connect(a.destination); s.start();
   tone(220, 50, 0.45, 'sawtooth', 0.05);
 }
+/* ---------- la foule : applaudissements, cris, sifflet ---------- */
+let NOISE = null, crowd = null;
+function noiseBuf(a){
+  if (!NOISE){
+    const n = a.sampleRate * 2; NOISE = a.createBuffer(1, n, a.sampleRate);
+    const d = NOISE.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  }
+  return NOISE;
+}
+function crowdBus(a){
+  // chaque bruit de foule passe par un « bus » qu'on peut baisser d'un coup (Rejouer, son coupé)
+  const g = a.createGain(); g.gain.value = 1; g.connect(a.destination);
+  (crowd = crowd || []).push(g);
+  return g;
+}
+function stopCrowd(){
+  if (!crowd || !AC) return;
+  const t = AC.currentTime;
+  crowd.forEach(g => { try { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + 0.25); setTimeout(() => g.disconnect(), 400); } catch(e){} });
+  crowd = null;
+}
+function clap(a, out, t, f, vol){
+  // un clap = une giclée de bruit très courte, filtrée autour d'une fréquence propre à chaque spectateur
+  const s = a.createBufferSource(), bp = a.createBiquadFilter(), g = a.createGain();
+  s.buffer = noiseBuf(a); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 1.1;
+  const d = rand(0.045, 0.085);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  s.connect(bp).connect(g).connect(out); s.start(t, Math.random() * 1.8, d + 0.02);
+}
+function applause(power){
+  if (muted) return; const a = audio(); if (!a) return;
+  const bus = crowdBus(a), t0 = a.currentTime + 0.06;
+  const dur = 1.6 + power * 2.4, n = Math.round(5 + power * 17), base = 1.5 / Math.sqrt(n);
+  for (let k = 0; k < n; k++){
+    let out = bus;
+    if (a.createStereoPanner){ out = a.createStereoPanner(); out.pan.value = rand(-0.8, 0.8); out.connect(bus); }
+    const f = rand(900, 2600), period = 1 / rand(3.6, 6.2), end = t0 + dur * rand(0.55, 1);
+    for (let t = t0 + rand(0, 0.35); t < end; t += period * rand(0.88, 1.12)){
+      const x = (t - t0) / dur, env = Math.min(1, x * 6) * (1 - Math.pow(x, 2.5));
+      if (env > 0.02) clap(a, out, t, f, base * env * rand(0.55, 1));
+    }
+  }
+  // le « souffle » de la foule derrière les claps
+  const w = a.createBufferSource(), lp = a.createBiquadFilter(), wg = a.createGain();
+  w.buffer = noiseBuf(a); w.loop = true; lp.type = 'bandpass'; lp.frequency.value = 1500; lp.Q.value = 0.5;
+  const wv = 0.06 + power * 0.08;
+  wg.gain.setValueAtTime(0.0001, t0); wg.gain.linearRampToValueAtTime(wv, t0 + 0.3); wg.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+  w.connect(lp).connect(wg).connect(bus); w.start(t0); w.stop(t0 + dur + 0.1);
+}
+function cheer(n = 4, delay = 0){
+  // des « Ouaaais ! » de dessin animé : voix en dents de scie passées dans deux formants
+  if (muted) return; const a = audio(); if (!a) return;
+  const bus = crowdBus(a);
+  for (let k = 0; k < n; k++){
+    const t = a.currentTime + delay + rand(0, 0.25), d = rand(0.5, 0.85), f0 = rand(170, 340);
+    const o = a.createOscillator(), vib = a.createOscillator(), vg = a.createGain(), g = a.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(f0 * 0.8, t); o.frequency.exponentialRampToValueAtTime(f0 * 1.25, t + d * 0.35); o.frequency.exponentialRampToValueAtTime(f0 * 0.9, t + d);
+    vib.frequency.value = rand(5, 7); vg.gain.value = f0 * 0.03; vib.connect(vg).connect(o.frequency);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05 / Math.sqrt(n), t + 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    [[750, 6], [1150, 7]].forEach(([fr, q]) => { const bp = a.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = fr * rand(0.9, 1.1); bp.Q.value = q; o.connect(bp).connect(g); });
+    g.connect(bus); o.start(t); vib.start(t); o.stop(t + d + 0.05); vib.stop(t + d + 0.05);
+  }
+}
+function whistle(delay = 0){
+  // coup de sifflet de départ « priiit ! »
+  if (muted) return; const a = audio(); if (!a) return;
+  const t = a.currentTime + delay, o = a.createOscillator(), lfo = a.createOscillator(), lg = a.createGain(), g = a.createGain();
+  o.type = 'sine'; o.frequency.value = 2900; lfo.frequency.value = 38; lg.gain.value = 180;
+  lfo.connect(lg).connect(o.frequency);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.02);
+  g.gain.setValueAtTime(0.09, t + 0.12); g.gain.exponentialRampToValueAtTime(0.02, t + 0.16);
+  g.gain.exponentialRampToValueAtTime(0.09, t + 0.2); g.gain.setValueAtTime(0.09, t + 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.58);
+  o.connect(g).connect(a.destination); o.start(t); lfo.start(t); o.stop(t + 0.62); lfo.stop(t + 0.62);
+}
+function fanfare(delay = 0){
+  // petite fanfare « nouveau record »
+  const notes = [523, 659, 784, 1047];
+  notes.forEach((f, i) => { tone(f, f, 0.14, 'square', 0.045, delay + i * 0.11); tone(f / 2, f / 2, 0.14, 'triangle', 0.06, delay + i * 0.11); });
+  const e = delay + notes.length * 0.11;
+  [1047, 1319, 1568].forEach(f => tone(f, f * 0.995, 0.7, 'triangle', 0.05, e));
+  tone(523, 520, 0.7, 'square', 0.03, e);
+}
 const SFX = {
   jump(){ tone(320, 640, 0.13, 'square', 0.04); },
   land(){ tone(140, 90, 0.06, 'triangle', 0.05); },
   level(){ tone(660, 660, 0.12, 'square', 0.05); tone(990, 990, 0.22, 'square', 0.05, 0.12); },
-  crash: thud
+  crash: thud,
+  go(){ whistle(); cheer(4, 0.25); applause(0.25); },
+  end(score, rec){
+    // fin de partie : la foule applaudit d'autant plus fort que la montée a été longue
+    if (rec){ fanfare(); applause(1); cheer(6, 0.5); }
+    else applause(clamp(score / 450, 0.12, 0.8));
+  },
+  stop: stopCrowd
 };
 const ICON_ON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
 const ICON_OFF = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
@@ -370,7 +468,7 @@ function update(dt){
       while (G.level < LEVELS.length - 1 && G.score >= LEVELS[G.level + 1].at){
         G.level++; popup(LEVELS[G.level].name + ' !', LEVELS[G.level].color); SFX.level();
       }
-      if (!G.goPassed && b.x > ARCH_X){ G.goPassed = true; popup("C'est parti !", '#e63946'); SFX.level(); }
+      if (!G.goPassed && b.x > ARCH_X){ G.goPassed = true; popup("C'est parti !", '#e63946'); SFX.go(); }
       for (const s of G.signs){
         if (!s.passed && b.x > s.x){ s.passed = true; if (s.m > 450) { popup(s.m + ' m de D+ !', '#2b2140'); SFX.level(); } }
       }
@@ -815,7 +913,7 @@ function refreshFaces(){
 function show(id){ ['welcome', 'menu', 'over', 'pause'].forEach(k => $(k).hidden = k !== id); }
 let wake = null;
 function start(){
-  audio();
+  audio(); SFX.stop();
   reset(); G.state = 'play'; show(null); $('hud').hidden = false; $('raceHud').hidden = false;
   try { if (navigator.wakeLock && !wake) navigator.wakeLock.request('screen').then(w => { wake = w; w.addEventListener('release', () => wake = null); }).catch(() => {}); } catch(e){}
 }
@@ -837,6 +935,7 @@ function gameOver(){
   $('overBest').textContent = 'Record : ' + G.best + ' m de D+';
   updateHud(true);
   show('over');
+  SFX.end(G.score, rec && G.score > 0);
   const btn = $('againBtn'); btn.disabled = true;
   setTimeout(() => { btn.disabled = false; btn.focus({ preventScroll: true }); }, 650);
 }
@@ -869,7 +968,7 @@ $('startBtn').addEventListener('click', start);
 $('playBtn').addEventListener('click', () => { audio(); show('menu'); });
 $('againBtn').addEventListener('click', goMenu);
 function goMenu(){
-  reset(); G.state = 'menu';
+  SFX.stop(); reset(); G.state = 'menu';
   $('hud').hidden = true; $('raceHud').hidden = true;
   $('revanche').hidden = false; $('startBtn').textContent = 'Prendre ma revanche !';
   if (G.best > 0){ $('bestMenu').hidden = false; $('bestMenu').textContent = 'Ton record : ' + G.best + ' m de D+'; }
@@ -878,7 +977,7 @@ function goMenu(){
 function resume(){ G.state = 'play'; show(null); }
 $('resumeBtn').addEventListener('click', resume);
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.state === 'play'){ G.state = 'pause'; release(); show('pause'); } });
-$('mute').addEventListener('click', () => { muted = !muted; store.set('cg_mute', muted ? '1' : '0'); paintMute(); if (!muted) audio(); });
+$('mute').addEventListener('click', () => { muted = !muted; store.set('cg_mute', muted ? '1' : '0'); paintMute(); if (!muted) audio(); else SFX.stop(); });
 
 /* réglages de test */
 if (!CONFIG.TEST_TOOLS) $('testZone').remove();
