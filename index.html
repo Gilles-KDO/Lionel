@@ -60,6 +60,8 @@ body{font-family:var(--body);color:var(--ink);touch-action:none;user-select:none
 .giftbox{display:grid;place-items:center;margin:6px 0 10px;animation:wiggle 1.6s ease-in-out infinite}
 @keyframes wiggle{0%,60%,100%{transform:rotate(0)}70%{transform:rotate(-8deg) scale(1.05)}80%{transform:rotate(7deg) scale(1.05)}90%{transform:rotate(-4deg)}}
 @media (prefers-reduced-motion:reduce){.giftbox{animation:none}}
+.btn2{display:block;margin:12px auto 0;font-family:var(--display);font-size:16px;background:#fff;color:var(--ink);border:2px solid var(--ink);border-radius:12px;padding:7px 14px;box-shadow:0 3px 0 var(--ink);cursor:pointer;touch-action:manipulation}
+.btn2:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
 h1,h2{font-family:var(--display);font-weight:400;margin:0;line-height:1.02;text-wrap:balance}
 h1{font-size:40px;color:var(--red);text-shadow:0 3px 0 var(--ink);-webkit-text-stroke:1px var(--ink)}
 h2{font-size:34px;color:var(--red)}
@@ -163,6 +165,7 @@ summary{cursor:pointer;font-weight:800;color:var(--muted)}
     <p class="msg" id="overMsg"></p>
     <p class="sub" id="overBest"></p>
     <button class="btn" id="againBtn">Rejouer</button>
+    <button class="btn2" id="musicBtn" type="button">Couper la musique</button>
   </div>
 </div>
 
@@ -380,9 +383,9 @@ function playSample(k, vol = 1){
     s.buffer = BUF[k]; g.gain.value = vol; s.connect(g).connect(crowdBus(a)); s.start(a.currentTime + 0.02);
   });
 }
-let musicTimer = null;
+let musicTimer = null, musicOff = store.get('cg_music', '1') === '0';
 function playMusic(fadeIn = 0){
-  if (muted || music) return; const a = audio(); if (!a) return;
+  if (muted || musicOff || music) return; const a = audio(); if (!a) return;
   music = { g: null, s: null };
   whenReady('paso', () => {
     if (!music || music.s) return;
@@ -1163,6 +1166,12 @@ function refreshFaces(){
 function show(id){ ['gift', 'welcome', 'menu', 'over', 'pause'].forEach(k => $(k).hidden = k !== id); }
 function openGift(){ if ($('gift').hidden) return; audio(); playMusic(); show('welcome'); }
 $('gift').addEventListener('click', openGift);
+function paintMusicBtn(){ $('musicBtn').textContent = musicOff ? 'Remettre la musique' : 'Couper la musique'; }
+$('musicBtn').addEventListener('click', () => {
+  musicOff = !musicOff; store.set('cg_music', musicOff ? '0' : '1'); paintMusicBtn();
+  if (musicOff) stopMusic(); else playMusic(1);
+});
+paintMusicBtn();
 let wake = null;
 function start(){
   audio(); stopMusic();
