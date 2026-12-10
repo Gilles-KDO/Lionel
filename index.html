@@ -650,27 +650,86 @@ function pine(c, x, y, h, col, trunk){
 }
 const toY = alt => BY - (alt - G.camAlt);
 
+/* ---------- décor : coucher de soleil, village, oiseaux, parapente ---------- */
+let duskV = 0;   // 0 = plein jour, 1 = coucher de soleil (suit la montée réelle)
+function mixC(a, b, t){
+  const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const x = p(a), y = p(b);
+  return 'rgb(' + x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',') + ')';
+}
+function village(x0, topF, ho){
+  // petit village provençal façon Bagnols : maisons crème, toits de tuiles, clocher carré à campanile
+  const H = [[-70, 20, 16], [-50, 26, 20], [-26, 22, 17], [26, 24, 19], [48, 18, 15], [68, 22, 18]];
+  for (const [dx, w, h] of H){
+    const x = x0 + dx, y = topF(x) + 6;
+    ctx.fillStyle = dx % 4 ? '#f1e0bd' : '#e8cfa2'; ctx.fillRect(x - w / 2, y - h, w, h + 6);
+    ctx.fillStyle = '#d0643b'; ctx.beginPath(); ctx.moveTo(x - w / 2 - 3, y - h); ctx.lineTo(x, y - h - 8); ctx.lineTo(x + w / 2 + 3, y - h); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#9a7a5a'; ctx.fillRect(x - 3, y - h + 5, 4, 5);
+  }
+  // église et clocher
+  const y = topF(x0) + 6;
+  ctx.fillStyle = '#ead6b0'; ctx.fillRect(x0 - 16, y - 30, 32, 36);
+  ctx.fillStyle = '#c75a33'; ctx.beginPath(); ctx.moveTo(x0 - 19, y - 30); ctx.lineTo(x0, y - 42); ctx.lineTo(x0 + 19, y - 30); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#e4cda3'; ctx.fillRect(x0 + 6, y - 72, 16, 78);
+  ctx.fillStyle = '#6b5640';
+  ctx.beginPath(); ctx.arc(x0 + 14, y - 58, 4, Math.PI, 0); ctx.fill(); ctx.fillRect(x0 + 10, y - 58, 8, 7);
+  ctx.beginPath(); ctx.arc(x0, y - 4, 5, Math.PI, 0); ctx.fill(); ctx.fillRect(x0 - 5, y - 4, 10, 10);
+  // campanile en fer forgé
+  ctx.strokeStyle = '#4a3b33'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(x0 + 7, y - 72); ctx.quadraticCurveTo(x0 + 14, y - 90, x0 + 21, y - 72);
+  ctx.moveTo(x0 + 14, y - 86); ctx.lineTo(x0 + 14, y - 95); ctx.moveTo(x0 + 11, y - 92); ctx.lineTo(x0 + 17, y - 92); ctx.stroke();
+}
+function drawSkyLife(d){
+  // vols d'oiseaux : petits « v » qui battent des ailes
+  ctx.strokeStyle = mixC('#3d3a5c', '#2b2140', d); ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (let k = 0; k < 2; k++){
+    const P = VW + 500, bx = ((G.t * (16 + k * 6) - G.camX * 0.1 + k * 420) % P + P) % P - 250;
+    const by = Math.min(VH * 0.34, 330) + k * 60 + Math.sin(G.t * 0.7 + k) * 8;
+    for (let j = 0; j < 4 - k; j++){
+      const x = bx + j * 22 - (j % 2) * 8, y = by + j * 9 * (j % 2 ? 1 : 0.4), f = Math.sin(G.t * 7 + j * 1.7 + k) * 4, w = 7 - k;
+      ctx.beginPath(); ctx.moveTo(x - w, y - 2 - f); ctx.quadraticCurveTo(x - w * 0.4, y - 3 - f * 0.5, x, y); ctx.quadraticCurveTo(x + w * 0.4, y - 3 - f * 0.5, x + w, y - 2 - f); ctx.stroke();
+    }
+  }
+  // un parapente qui passe de temps en temps
+  const P = VW + 1100, px = ((G.t * 9 - G.camX * 0.05 + 300) % P + P) % P - 150;
+  if (px < VW + 80){
+    const py = Math.min(VH * 0.28, 260) + Math.sin(G.t * 0.6) * 12, a = Math.sin(G.t * 0.9) * 0.08;
+    ctx.save(); ctx.translate(px, py); ctx.rotate(a);
+    ctx.strokeStyle = 'rgba(43,33,64,.55)'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); for (const lx of [-22, -10, 10, 22]){ ctx.moveTo(lx, 2); ctx.lineTo(0, 30); } ctx.stroke();
+    const cols = ['#e63946', '#ffd23f', '#e63946', '#ffd23f', '#e63946'];
+    for (let i = 0; i < 5; i++){
+      const a0 = Math.PI + i * Math.PI / 5, a1 = a0 + Math.PI / 5;
+      ctx.fillStyle = cols[i]; ctx.beginPath(); ctx.moveTo(0, 6);
+      ctx.ellipse(0, 6, 27, 13, 0, a0, a1); ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = '#2b2140'; ctx.beginPath(); ctx.arc(0, 31, 2.6, 0, 7); ctx.fill(); ctx.fillRect(-2, 33, 4, 6);
+    ctx.restore();
+  }
+}
 function drawBackground(){
+  const d = duskV;
   const climb = Math.max(0, G.camAlt - gH(0));
   const sinkM = Math.min(climb * 0.035, VH * 0.28);
   const sinkH = Math.min(climb * 0.07, VH * 0.4);
   // soleil
-  const sx = VW * 0.82, sy = VH > VW ? Math.max(Math.min(VH * 0.2, 120) + 30, 215) : Math.min(VH * 0.2, 120) + 30, sr = 34;
+  const sx = VW * 0.82, sy = (VH > VW ? Math.max(Math.min(VH * 0.2, 120) + 30, 215) : Math.min(VH * 0.2, 120) + 30) + d * Math.min(VH * 0.18, 170), sr = 34 + d * 6;
   ctx.save(); ctx.translate(sx, sy); ctx.rotate(G.t * 0.15);
-  ctx.fillStyle = 'rgba(255,210,63,.45)';
+  ctx.fillStyle = d > 0.01 ? 'rgba(255,' + Math.round(210 - 90 * d) + ',' + Math.round(63 - 20 * d) + ',' + (0.45 - 0.2 * d) + ')' : 'rgba(255,210,63,.45)';
   for (let k = 0; k < 10; k++){ ctx.rotate(Math.PI / 5); ctx.beginPath(); ctx.moveTo(sr + 6, -5); ctx.lineTo(sr + 22, 0); ctx.lineTo(sr + 6, 5); ctx.fill(); }
   ctx.restore();
-  ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#ffe680'; ctx.beginPath(); ctx.arc(sx - 9, sy - 9, sr * 0.45, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = mixC('#ffd23f', '#ff7a3d', d); ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = mixC('#ffe680', '#ffb27a', d); ctx.beginPath(); ctx.arc(sx - 9, sy - 9, sr * 0.45, 0, Math.PI * 2); ctx.fill();
   // nuages
   const co = G.camX * 0.15 + G.t * 7, cs = 320;
   for (let i = Math.floor(co / cs) - 1; i <= Math.floor((co + VW) / cs) + 1; i++){
     const x = i * cs + hash(i) * 140 - co, y = 40 + hash(i + 3) * Math.min(VH * 0.3, 220), s = 0.7 + hash(i + 8) * 0.6;
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = mixC('#ffffff', '#ffd2c2', d);
     ctx.beginPath();
     ctx.arc(x, y, 18 * s, 0, 7); ctx.arc(x + 20 * s, y - 10 * s, 22 * s, 0, 7); ctx.arc(x + 44 * s, y, 17 * s, 0, 7);
     ctx.fill(); ctx.fillRect(x, y - 2 * s, 44 * s, 19 * s);
   }
+  drawSkyLife(d);
   // montagnes lointaines
   const hY = BY - VH * 0.08 + sinkM, mo = G.camX * 0.08, ms = 230, mh = Math.min(VH, 600);
   ctx.fillStyle = '#8297dc'; ctx.fillRect(-10, hY - 1, VW + 20, VH);
@@ -682,6 +741,20 @@ function drawBackground(){
     const k = 0.28, yb = hY - hg + hg * k;
     ctx.fillStyle = '#f4f8ff';
     ctx.beginPath(); ctx.moveTo(px, hY - hg); ctx.lineTo(px + wr * k, yb); ctx.lineTo(px + wr * k * 0.4, yb + 6); ctx.lineTo(px, yb - 2); ctx.lineTo(px - wl * k * 0.45, yb + 7); ctx.lineTo(px - wl * k, yb); ctx.closePath(); ctx.fill();
+  }
+  // village perché sur sa butte, entre les montagnes et les collines
+  const vo = G.camX * 0.12, vs = 1100;
+  for (let i = Math.floor((vo - 300) / vs); i <= Math.floor((vo + VW + 300) / vs); i++){
+    const vx = i * vs + 350 + hash(i + 40) * 300 - vo;
+    if (vx < -200 || vx > VW + 200) continue;
+    const vb = hY - 26, mound = x => vb - 16 * Math.max(0, Math.cos((x - vx) / 120));
+    ctx.fillStyle = '#a9d98a';
+    ctx.beginPath(); ctx.moveTo(vx - 200, hY + 60);
+    for (let x = vx - 200; x <= vx + 200; x += 10) ctx.lineTo(x, mound(x) + 10 * (1 - Math.max(0, Math.cos((x - vx) / 120))) * ((Math.abs(x - vx) > 188) ? 4 : 1));
+    ctx.lineTo(vx + 200, hY + 60); ctx.closePath(); ctx.fill();
+    ctx.save(); ctx.translate(vx, 0); ctx.translate(0, mound(vx)); ctx.scale(1.15, 1.15); ctx.translate(0, -mound(vx));
+    village(0, x => mound(vx + x), 0);
+    ctx.restore();
   }
   // collines
   const ho = G.camX * 0.3, hY2 = hY + VH * 0.05 + (sinkH - sinkM);
@@ -1104,11 +1177,14 @@ function star(c, x, y, r){
 function draw(){
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, '#4fb8f5'); sky.addColorStop(0.6, '#a6e1ff'); sky.addColorStop(1, '#d9f3ff');
+  duskV += (clamp(((G.realM || 0) - 150) / 400, 0, 1) - duskV) * 0.02;
+  const d = duskV;
+  sky.addColorStop(0, mixC('#4fb8f5', '#4a3f8c', d)); sky.addColorStop(0.6, mixC('#a6e1ff', '#ff9f73', d)); sky.addColorStop(1, mixC('#d9f3ff', '#ffd59c', d));
   ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
   const shx = (Math.random() - 0.5) * G.shake, shy = (Math.random() - 0.5) * G.shake;
   ctx.setTransform(DPR * S, 0, 0, DPR * S, shx * DPR, shy * DPR);
   drawBackground();
+  if (d > 0.01){ ctx.fillStyle = 'rgba(255,110,60,' + (0.16 * d) + ')'; ctx.fillRect(-20, -20, VW + 40, VH + 40); }
   drawSigns();
   drawRecordFlag();
   drawFans();
